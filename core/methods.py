@@ -382,7 +382,8 @@ def quality_report(gdf_points, gdf_areas, subcat=None):
 
     # 7. Postcode consistency
     postcode = gdf_points["addr:postcode"].astype("string").str.strip()
-    joined_plz = gdf_points["PLZ"].astype("string").str.strip()
+    # Int64 first: if any point has no PLZ the column is float ("13403.0")
+    joined_plz = gdf_points["PLZ"].astype("Int64").astype("string").str.strip()
 
     has_postcode = postcode.notna() & postcode.ne("")
     postcode_count = has_postcode.sum()
@@ -441,7 +442,7 @@ def quality_report(gdf_points, gdf_areas, subcat=None):
 # 5) Map
 # =============================================================================
 def make_map(gdf_points, gdf_agg, maptype, key="PLZ",
-             colors=("yellow", "red"), caption="Value"):
+             colors=("yellow", "red"), caption="Value", count_label="Objects"):
 
     m = folium.Map(
         location=[52.52, 13.40],
@@ -452,6 +453,11 @@ def make_map(gdf_points, gdf_agg, maptype, key="PLZ",
     # zoom to the areas shown (whole Berlin or one district)
     minx, miny, maxx, maxy = gdf_agg.total_bounds
     m.fit_bounds([[miny, minx], [maxy, maxx]])
+
+    # readable value for the tooltip (NaN -> explanation)
+    gdf_agg = gdf_agg.copy()
+    gdf_agg["value_txt"] = gdf_agg["value"].apply(
+        lambda v: "not shown (too few residents)" if pd.isna(v) else f"{v:,.2f}")
 
     # MAP 1: CHOROPLETH
     if maptype == "Choropleth":
@@ -495,8 +501,9 @@ def make_map(gdf_points, gdf_agg, maptype, key="PLZ",
                 name="Areas",
                 style_function=style_function,
                 tooltip=folium.GeoJsonTooltip(
-                    fields=[key, "count", "value"],
-                    aliases=[key, "Objects:", caption + ":"]
+                    fields=[key, "count", "Einwohner", "value_txt"],
+                    aliases=["Area:", count_label + ":", "Residents:", caption + ":"],
+                    localize=True
                 )
             ).add_to(m)
 
@@ -518,6 +525,7 @@ def make_map(gdf_points, gdf_agg, maptype, key="PLZ",
     else:
 
         cluster = MarkerCluster().add_to(m)
+        type_colors = {"Fast food": "#e66101", "Restaurants": "#5e3c99"}
 
         for _, row in gdf_points.iterrows():
 
@@ -528,12 +536,14 @@ def make_map(gdf_points, gdf_agg, maptype, key="PLZ",
             if pd.isna(name) or not str(name).strip():
                 name = "Unnamed object"
 
-            folium.Marker(
-                location=[
-                    row.geometry.y,
-                    row.geometry.x
-                ],
-                tooltip=str(name)
+            ptype = row.get("place_type", None)
+            label = str(name) if pd.isna(ptype) else f"{name} ({ptype})"
+            color = type_colors.get(ptype, "#2c7fb8")
+
+            folium.CircleMarker(
+                location=[row.geometry.y, row.geometry.x],
+                radius=6, color=color, fill=True, fill_color=color, fill_opacity=0.8,
+                tooltip=label
             ).add_to(cluster)
 
     return m
@@ -568,7 +578,7 @@ def _download_date(pdict, label):
 
 @ht.timer
 def make_streamlit_app(pdict, df_residents):
-    """Interactive Streamlit application for Berlin OSM data."""
+    """Streamlit app, optimized for the use case: finding a burger shop location in Berlin."""
 
     st.set_page_config(
         page_title="OpenStreetMap Berlin",
@@ -610,6 +620,7 @@ def make_streamlit_app(pdict, df_residents):
     key = st.sidebar.radio("Compare by", list(pdict["area_labels"].keys()),
                            format_func=lambda k: pdict["area_labels"][k])
     area_label = pdict["area_labels"][key]
+    focus = "All of Berlin"
 
     if key == "PLZ":
         lookup = plz_district(plz, dis)
@@ -628,110 +639,86 @@ def make_streamlit_app(pdict, df_residents):
                                format_func=lambda k: pdict["indicator_labels"][k])
     mtype = st.sidebar.selectbox("Map style", pdict["maptypes"],
                                  format_func=lambda k: pdict["maptype_labels"][k])
-    colors = list(pdict["colorscales"].values())[0]
+    colors = pdict["opportunity_colors"]      # green = little competition, red = a lot
 
     # Stop if no objects match the filter
     if pts_f.empty:
-        st.warning("No objects found for this category.")
+        st.warning("No places found for this selection.")
         return
 
-    # 6. POPULATION AND AGGREGATION
-    residents = residents_by_area(
-        df_residents, plz, dis, key
-    )
+    # ------------------------------------------------------------ aggregation
+    residents = residents_by_area(df_residents, plz, dis, key)
+    agg = aggregate(pts_f, areas, key, ind, residents)
+    agg["count"] = agg["count"].astype(int)
+    agg["residents_per_place"] = np.where(agg["count"] > 0, agg["Einwohner"] / agg["count"].replace(0, np.nan), np.nan)
 
-    agg = aggregate(
-        pts_f, areas, key, ind, residents
-    )
-
-    # 7. KEY FIGURES
-    st.subheader("Overview")
-
-    areas_without_objects = int(
-        (agg["count"] == 0).sum()
-    )
-
-    if agg["value"].notna().any():
-        highest = agg.loc[
-            agg["value"].idxmax()
-        ]
-
-        highest_area = str(highest[key])
-        highest_value = round(float(highest["value"]), 2)
+    # Berlin (or district) reference value of the selected measure
+    tot_count, tot_res = agg["count"].sum(), agg["Einwohner"].sum()
+    if ind == "Number per 10,000 residents":
+        ref = tot_count / tot_res * 10000 if tot_res else np.nan
+    elif ind == "Number per km2":
+        ref = tot_count / agg["area_km2"].sum()
     else:
-        highest_area = "N/A"
-        highest_value = "N/A"
+        ref = agg["count"].mean()
+    ref_name = "Berlin average" if focus == "All of Berlin" else focus + " average"
 
-    col1, col2, col3 = st.columns(3)
+    ranked = agg.dropna(subset=["value"]).sort_values(["value", "Einwohner"], ascending=[True, False])
+    place_word = shown[src].split(" (")[0]
 
-    col1.metric("Objects shown", len(pts_f))
-    col2.metric("Areas without objects", areas_without_objects)
-    col3.metric(
-        "Highest value area",
-        highest_area,
-        str(highest_value)
-    )
+    # ------------------------------------------------------------ key figures
+    st.info("**Read with care:** OpenStreetMap is mapped by volunteers. A low number can mean little "
+            "competition **or** that places are missing from the map; outer districts are usually mapped less "
+            "densely. Check the shortlist on site.", icon="ℹ️")
 
-    # 8. MAP
-    st.subheader("Map of Berlin")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric(place_word + " shown", f"{len(pts_f):,}")
+    c2.metric(ref_name, f"{ref:,.2f}", help=pdict["indicator_labels"][ind])
+    if not ranked.empty:
+        best, worst = ranked.iloc[0], ranked.iloc[-1]
+        c3.metric("Least competition", str(best[key]), help=str(best[key]))
+        c3.caption(f"{best['value']:,.2f} — {pdict['indicator_labels'][ind].split(' (')[0].lower()}")
+        c4.metric("Most competition", str(worst[key]), help=str(worst[key]))
+        c4.caption(f"{worst['value']:,.2f} — {pdict['indicator_labels'][ind].split(' (')[0].lower()}")
 
-    m = make_map(
-        pts_f,
-        agg,
-        mtype,
-        key=key,
-        colors=colors,
-        caption=pdict["indicator_labels"][ind].split(" (")[0]
-    )
+    # ------------------------------------------------------------ map + shortlist
+    left, right = st.columns([11, 9])
+    with left:
+        st.subheader("Map")
+        m = make_map(pts_f, agg, mtype, key=key, colors=colors,
+                     caption=pdict["indicator_labels"][ind].split(" (")[0], count_label=place_word)
+        st_folium(m, use_container_width=True, height=560, returned_objects=[])
+        if mtype == "Choropleth":
+            st.caption("Green = few places for the measure chosen (less competition), red = many. "
+                       "Grey = fewer than " + str(pdict["min_residents"]) + " residents, no value.")
+        st.caption("© OpenStreetMap contributors | Data download: " + _download_date(pdict, src))
 
-    st_folium(
-        m,
-        width=1000,
-        height=600,
-        returned_objects=[]
-    )
+    with right:
+        st.subheader("Shortlist: least competition")
+        short = ranked.head(pdict["shortlist_n"])[[key, "count", "Einwohner", "value", "residents_per_place"]]
+        unit = pdict["area_labels"][key]
+        short.columns = [unit[:-1] if unit.endswith("s") else unit, "Places",
+                         "Residents", "Value", "Residents / place"]
+        st.dataframe(short.round(2), hide_index=True, width="stretch",
+                     column_config={c: st.column_config.Column(width="small") for c in short.columns[1:]})
+        st.caption(f"Value = {pdict['indicator_labels'][ind].split(' (')[0].lower()}. "
+                   f"{ref_name}: {ref:,.2f}. Areas with 0 places have no 'Residents / place'.")
 
-    # 9. ATTRIBUTION AND DOWNLOAD DATE
-    st.caption(
-        "© OpenStreetMap contributors | "
-        "Data download date: " + _download_date(pdict, src)
-    )
+    # ------------------------------------------------------------ details
+    with st.expander("Full data table"):
+        table = agg.drop(columns="geometry").sort_values("value", na_position="last")
+        st.dataframe(table.round(2), hide_index=True, width="stretch")
+        st.download_button("Download table as CSV", table.to_csv(index=False).encode("utf-8"),
+                           file_name="burger_berlin_" + key + ".csv", mime="text/csv")
 
-    # 10. TOP 3 AREAS AND DATA TABLE
-    with st.expander("Top 3 areas and data table"):
-
-        top3 = agg.sort_values(
-            "value",
-            ascending=False,
-            na_position="last"
-        ).head(3)
-
-        st.write("Top 3 areas")
-        st.dataframe(top3.drop(columns="geometry"))
-
-        st.write("Complete data table")
-        st.dataframe(agg.drop(columns="geometry"))
-
-        csv = agg.drop(columns="geometry").to_csv(
-            index=False
-        ).encode("utf-8")
-
-        st.download_button(
-            label="Download data as CSV",
-            data=csv,
-            file_name="berlin_osm_results.csv",
-            mime="text/csv"
-        )
-
-    # 11. DATA QUALITY REPORT
     with st.expander("Data quality report"):
-        st.dataframe(quality)
+        st.dataframe(quality, hide_index=True)
+        st.caption("Burger places are objects tagged cuisine=burger. Places without a cuisine tag "
+                   "(about 20 % of fast food and restaurants) cannot be counted.")
 
-    # 12. CHATBOT
+    # ------------------------------------------------------------ chatbot
     ctx = chat.build_context(
-        src, cat, area_label, ind, mtype,
-        key, pts_f, agg, quality
+        shown[src], cat, area_label,
+        pdict["indicator_labels"][ind], pdict["maptype_labels"][mtype], key, pts_f, agg, quality,
+        extra=f"{ref_name} of the measure: {ref:.2f}"
     )
-
     chat.render_chat(ctx, pdict)
-

@@ -32,11 +32,11 @@ Rules:
 # =============================================================================
 # Context: what the assistant knows about the dashboard
 # =============================================================================
-def build_context(src, cat, area_label, ind, mtype, key, pts_f, agg, quality):
+def build_context(src, cat, area_label, ind, mtype, key, pts_f, agg, quality, extra=""):
     """Text summary of the current dashboard state"""
     tbl = agg.drop(columns="geometry")[[key, "count", "area_km2", "Einwohner", "value"]].copy()
     tbl["area_km2"] = tbl["area_km2"].round(2)
-    tbl = tbl.sort_values("value", ascending=False, na_position="last")
+    tbl = tbl.sort_values("value", ascending=True, na_position="last")   # lowest (least competition) first
 
     lines = [
         "CURRENT DASHBOARD STATE",
@@ -47,11 +47,12 @@ def build_context(src, cat, area_label, ind, mtype, key, pts_f, agg, quality):
         "Map type: " + str(mtype),
         "Objects shown: " + str(len(pts_f)),
         "Areas without any object: " + str(int((agg["count"] == 0).sum())) + " of " + str(len(agg)),
+        extra,
         "",
         "DATA QUALITY REPORT (complete data source, without category filter)",
         quality.to_csv(index=False, sep=";"),
-        "AGGREGATED TABLE (one row per area; count = number of objects, Einwohner = residents,",
-        "value = selected indicator, empty = not defined)",
+        "AGGREGATED TABLE (one row per area, sorted from LOWEST to highest value; count = number of objects,",
+        "Einwohner = residents, value = selected indicator, empty = not defined because of too few residents)",
         tbl.to_csv(index=False, sep=";"),
     ]
     return "\n".join(lines)
@@ -122,7 +123,17 @@ def render_chat(context, pdict):
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
 
-    question = st.chat_input("Ask a question about the data ...", disabled=not api_key)
+    # example questions for the use case (one click sends them)
+    clicked = None
+    examples = pdict.get("chat_examples", [])
+    if examples:
+        st.caption("Try a question:")
+        cols = st.columns(len(examples))
+        for col, ex in zip(cols, examples):
+            if col.button(ex, disabled=not api_key, width="stretch"):
+                clicked = ex
+
+    question = st.chat_input("Ask a question about the data ...", disabled=not api_key) or clicked
     if not question:
         return
 
@@ -137,7 +148,7 @@ def render_chat(context, pdict):
         return
 
     history  = st.session_state["chat_messages"][-pdict["llm_max_history"]:]
-    messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n\n" + context}] + history
+    messages = [{"role": "system", "content": pdict.get("chat_role", "") + SYSTEM_PROMPT + "\n\n" + context}] + history
     with st.chat_message("assistant"):
         try:
             client = OpenAI(api_key=api_key, base_url=base_url, timeout=60)

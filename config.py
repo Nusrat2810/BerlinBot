@@ -50,6 +50,9 @@ p["indicator_labels"] = {"Number per 10,000 residents": "Per 10,000 residents (c
                          "Number per km2":              "Per km² (density)"}
 p["maptype_labels"]   = {"Choropleth": "Coloured areas", "Heatmap": "Heatmap",
                          "Point map (clusters)": "Individual places"}
+# Improvement 4: low value = little competition = green (opportunity), high = red
+p["opportunity_colors"] = ["#1a9850", "#fee08b", "#d73027"]
+p["shortlist_n"] = 5     # rows in the "least competition" shortlist
 
 # -----------------------------------------------------------------------------
 # Options of the other pull-down menus
@@ -93,6 +96,15 @@ p["llm_providers"] = {
 p["llm_default"]     = "OpenAI"
 p["llm_max_history"] = 10      # last messages sent to the LLM
 p["llm_max_tokens"]  = 800     # maximum length of an answer
+
+# Improvement 6: chatbot role and example questions for the use case
+p["chat_role"] = ("You advise an entrepreneur who wants to open a burger shop in Berlin and is looking for "
+                  "districts or postal codes with many residents but few competing burger places. "
+                  "A LOW value per 10,000 residents means LESS competition (an opportunity). "
+                  "Always name the area, its value and compare it with the Berlin average.\n\n")
+p["chat_examples"] = ["Which 3 areas have the least burger competition per resident?",
+                      "How does the best area compare with the Berlin average?",
+                      "Can I trust a low value? What do the data quality results say?"]
 
 # -----------------------------------------------------------------------------
 pdict = p.copy()
