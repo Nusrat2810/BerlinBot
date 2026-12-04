@@ -9,4 +9,3 @@ streamlit-folium
 osmnx
 openai
 scipy
-openai
