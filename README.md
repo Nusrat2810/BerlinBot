@@ -24,15 +24,6 @@ streamlit run main.py
 ```
 The OSM data is already in `datasets/` (downloaded 2026-11-25). To download it again: `python download_osm.py`.
 
-## Chatbot API key
-Create `.streamlit/secrets.toml` (never commit it; it is in `.gitignore`) with one of:
-```toml
-OPENAI_API_KEY = "sk-..."
-OPENROUTER_API_KEY = "sk-or-..."
-LLM_API_KEY = "ollama"        # local Ollama via the "Custom" provider
-```
-On Streamlit Community Cloud, put the same line under **App settings → Secrets**.
-
 ## Files
 | File | Content |
 |---|---|
