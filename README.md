@@ -4,7 +4,7 @@ A Streamlit app that maps OpenStreetMap (OSM) data for Berlin. It is built for o
 looking for a location for a new burger shop**. The app shows where many people live but few burger places
 compete, by district and by postal code, and has an LLM chatbot that answers questions about the current view.
 
-**Live app:** <add Streamlit Cloud link>
+**Live app:** <[Streamlit Cloud link](https://berlinbot.streamlit.app/)>
 
 ## Features
 - **Burger places**: OSM objects tagged `cuisine=burger`, combined from fast food and restaurants (452 places)
@@ -23,6 +23,7 @@ pip install -r requirements.txt
 streamlit run main.py
 ```
 The OSM data is already in `datasets/` (downloaded 2026-11-25). To download it again: `python download_osm.py`.
+For free chatbot, download ollama
 
 ## Files
 | File | Content |
