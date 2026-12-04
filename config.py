@@ -14,6 +14,8 @@ p["file_info"]      = "osm_download_info.json"     # written by download_osm.py
 #   file   : csv file in "datasets/" written by download_osm.py
 #   subcat : OSM tag used for the dependent pull-down menu "Category filter"
 p["sources"] = {
+    "Burger places":     {"combine": ["Fast food", "Restaurants"], "filter": ("cuisine", "burger"),
+                          "subcat": "place_type"},                          
     "Restaurants":       {"tags": {"amenity": "restaurant"},
                           "file": "osm_restaurants.csv",  "subcat": "cuisine"},
     "Cafes":             {"tags": {"amenity": "cafe"},
@@ -28,12 +30,26 @@ p["sources"] = {
                           "file": "osm_playgrounds.csv",  "subcat": "access"},
     "Charging stations": {"tags": {"amenity": "charging_station"},
                           "file": "osm_charging.csv",     "subcat": "operator"},
-    # added sources
+    
 
     "Kindergartens":     {"tags": {"amenity": "kindergarten"},
                           "file": "osm_kindergartens.csv", "subcat": "operator"},
 
 }
+
+# -----------------------------------------------------------------------------
+# Use case: entrepreneur looking for a burger shop location (Part B)
+# Only these sources are offered in the app (first = default)
+p["sources_shown"] = {"Burger places": "Burger places (fast food + restaurants)",
+                      "Fast food":     "All fast food (wider competition)",
+                      "Restaurants":   "All restaurants"}
+p["subcat_labels"]    = {"place_type": "Type of place", "cuisine": "Cuisine"}
+p["area_labels"]      = {"Bezirk": "Districts", "PLZ": "Postal codes"}
+p["indicator_labels"] = {"Number per 10,000 residents": "Per 10,000 residents (competition per customer)",
+                         "Number":                      "Number of places",
+                         "Number per km2":              "Per km² (density)"}
+p["maptype_labels"]   = {"Choropleth": "Coloured areas", "Heatmap": "Heatmap",
+                         "Point map (clusters)": "Individual places"}
 
 # -----------------------------------------------------------------------------
 # Options of the other pull-down menus
@@ -67,6 +83,9 @@ p["llm_providers"] = {
                  "secret": "MISTRAL_API_KEY"},
     "Anthropic (Claude)": {"base_url": "https://api.anthropic.com/v1/", "model": "claude-haiku-4-5-20251001",
                  "secret": "ANTHROPIC_API_KEY"},
+
+    "OpenRouter": {"base_url": "https://openrouter.ai/api/v1", "model": "openai/gpt-4o-mini",
+                 "secret": "OPENROUTER_API_KEY", "editable_url": True},
     "Custom (OpenAI-compatible, e.g. local Ollama)": {
                  "base_url": "http://localhost:11434/v1",     "model": "llama3.1",
                  "secret": "LLM_API_KEY", "editable_url": True},

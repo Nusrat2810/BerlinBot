@@ -125,6 +125,10 @@ if __name__ == "__main__":
             print(f"Unknown data source: {label}")
             continue
 
+        if "combine" in pdict["sources"][label]:
+            print("Skipped (built from other sources):", label)
+            continue
+
         download_source(label, pdict["sources"][label])
 
         write_info(label)

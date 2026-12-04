@@ -76,6 +76,35 @@ def load_osm_points(file):
 
     return gdf
 
+def load_source_points(label, pdict):
+    """Points of one data source. A source with "combine" merges several downloaded files
+    and keeps only objects matching its filter, e.g. cuisine=burger (column place_type = origin)."""
+    cfg = pdict["sources"][label]
+    if "combine" not in cfg:
+        return load_osm_points(cfg["file"])
+    col, value = cfg["filter"]
+    parts = []
+    for part in cfg["combine"]:
+        g = filter_category(load_osm_points(pdict["sources"][part]["file"]), col, value)
+        g["place_type"] = part
+        parts.append(g)
+    return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), crs=CFG["crs_geo"])
+
+
+def source_files(label, pdict):
+    """CSV files a source needs (one, or several for a combined source)."""
+    cfg = pdict["sources"][label]
+    labels = cfg.get("combine", [label])
+    return [pdict["sources"][l]["file"] for l in labels]
+
+@st.cache_data
+def plz_district(_gdf_plz, _gdf_dis):
+    """PLZ -> Bezirk, by the district nearest to the centre of each PLZ (metric CRS)."""
+    plz_c = _gdf_plz.to_crs(CFG["crs_metric"])
+    plz_c["geometry"] = plz_c.geometry.centroid
+    j = gpd.sjoin_nearest(plz_c, _gdf_dis.to_crs(CFG["crs_metric"])[["Bezirk", "geometry"]], how="left")
+    j = j[~j.index.duplicated(keep="first")]
+    return dict(zip(j["PLZ"], j["Bezirk"]))
 
 @ht.timer
 def preprop_resid(dfr):
@@ -420,6 +449,10 @@ def make_map(gdf_points, gdf_agg, maptype, key="PLZ",
         tiles="OpenStreetMap"
     )
 
+    # zoom to the areas shown (whole Berlin or one district)
+    minx, miny, maxx, maxy = gdf_agg.total_bounds
+    m.fit_bounds([[miny, minx], [maxy, maxx]])
+
     # MAP 1: CHOROPLETH
     if maptype == "Choropleth":
 
@@ -515,19 +548,22 @@ def prepare_source(label, pdict):
     cfg = pdict["sources"][label]
     plz = load_areas(pdict["file_plz"], "PLZ")
     dis = load_areas(pdict["file_dis"], "Bezirk")
-    pts = load_osm_points(cfg["file"])
+    pts = load_source_points(label, pdict)
     pts = assign_area(pts, plz, "PLZ")
     pts = assign_area(pts, dis, "Bezirk")
-    return pts, plz, dis, quality_report(pts, plz, cfg["subcat"])
+    q_subcat = None if "combine" in cfg else cfg["subcat"]
+    return pts, plz, dis, quality_report(pts, plz, q_subcat)
 
 
 def _download_date(pdict, label):
     path = "datasets/" + pdict["file_info"]
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
-            return json.load(f).get(label, "unknown")
+            info = json.load(f)
+        labels = pdict["sources"][label].get("combine", [label])
+        dates = sorted({info.get(l, "unknown") for l in labels})
+        return " / ".join(dates)
     return "unknown"
-
 
 
 @ht.timer
@@ -539,22 +575,18 @@ def make_streamlit_app(pdict, df_residents):
         layout="wide"
     )
 
-    st.title("OpenStreetMap Berlin: Places and Supply")
-    st.write("Explore points of interest across Berlin.")
+    st.title("Where to open a burger shop in Berlin?")
+    st.write("Find districts and postal codes where **many people live but few burger places compete**.")
 
     # 1. DATA SOURCE
-    src = st.sidebar.selectbox(
-        "Data source",
-        list(pdict["sources"].keys())
-    )
+    shown = pdict["sources_shown"]
+    src = st.sidebar.selectbox("What to show", list(shown.keys()), format_func=lambda k: shown[k])
 
     cfg = pdict["sources"][src]
 
-    if not os.path.exists("datasets/" + cfg["file"]):
-        st.error(
-            "Dataset not found. Run: "
-            + 'python download_osm.py "' + src + '"'
-        )
+    missing = [f for f in source_files(src, pdict) if not os.path.exists("datasets/" + f)]
+    if missing:
+        st.error("Dataset not found: " + ", ".join(missing) + ". Run: python download_osm.py")
         return
 
     pts, plz, dis, quality = prepare_source(src, pdict)
@@ -567,45 +599,36 @@ def make_streamlit_app(pdict, df_residents):
     )
 
     cat = st.sidebar.selectbox(
-        "Category filter",
+        pdict["subcat_labels"].get(subcat, subcat),
         options,
         key="cat_" + src
     )
 
     pts_f = filter_category(pts, subcat, cat)
 
-    # 3. AREA UNIT
-    area_label = st.sidebar.selectbox(
-        "Area unit",
-        list(pdict["areas"].keys())
-    )
-
-    key = pdict["areas"][area_label]
+    # 3. AREA UNIT (districts first)
+    key = st.sidebar.radio("Compare by", list(pdict["area_labels"].keys()),
+                           format_func=lambda k: pdict["area_labels"][k])
+    area_label = pdict["area_labels"][key]
 
     if key == "PLZ":
+        lookup = plz_district(plz, dis)
+        focus = st.sidebar.selectbox("Focus on district", ["All of Berlin"] + sorted(dis["Bezirk"]),
+                                     help="Shortlist a district first, then compare its postal codes.")
         areas = plz
+        if focus != "All of Berlin":
+            areas = plz[plz["PLZ"].map(lookup) == focus]
+            pts_f = pts_f[pts_f["PLZ"].isin(areas["PLZ"])]
+            area_label = area_label + " in " + focus
     else:
         areas = dis
 
-    # 4. INDICATOR
-    ind = st.sidebar.selectbox(
-        "Indicator",
-        pdict["indicators"]
-    )
-
-    # 5. MAP TYPE
-    mtype = st.sidebar.selectbox(
-        "Map type",
-        pdict["maptypes"]
-    )
-
-    # Optional colour selection
-    color_name = st.sidebar.selectbox(
-        "Colour scale",
-        list(pdict["colorscales"].keys())
-    )
-
-    colors = pdict["colorscales"][color_name]
+    # 4. MEASURE and 5. MAP STYLE (plain labels, colour menu removed)
+    ind = st.sidebar.selectbox("Measure", list(pdict["indicator_labels"].keys()),
+                               format_func=lambda k: pdict["indicator_labels"][k])
+    mtype = st.sidebar.selectbox("Map style", pdict["maptypes"],
+                                 format_func=lambda k: pdict["maptype_labels"][k])
+    colors = list(pdict["colorscales"].values())[0]
 
     # Stop if no objects match the filter
     if pts_f.empty:
@@ -658,7 +681,7 @@ def make_streamlit_app(pdict, df_residents):
         mtype,
         key=key,
         colors=colors,
-        caption=ind
+        caption=pdict["indicator_labels"][ind].split(" (")[0]
     )
 
     st_folium(
