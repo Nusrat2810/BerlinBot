@@ -27,3 +27,15 @@ def test_filter_category_missing_column_returns_empty_table():
 
 def test_category_options_most_frequent_first():
     assert category_options(make_places(), "cuisine", n=2) == ["burger", "american"]
+
+
+
+
+def test_filter_category_ignores_spaces_after_semicolon():
+    places = pd.DataFrame({"name": ["Corner Grill", "Kebab Haus"], "cuisine": ["pizza; burger", "kebab"]})
+    result = filter_category(places, "cuisine", "burger")
+    assert list(result["name"]) == ["Corner Grill"]
+
+
+def test_category_options_missing_column_returns_empty_list():
+    assert category_options(make_places(), "brand") == []
