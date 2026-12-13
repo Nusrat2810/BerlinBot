@@ -51,6 +51,7 @@ flowchart LR
 ## Step 3: Diagrams
 
 The same diagrams are on the Miro board, next to the Event Storming.
+Exported from Miro: [use case](images/use_case.png) · [class diagram](images/class_diagram.png) · [sequence diagram](images/sequence_diagram.png)
 
 ### Use case diagram (priorities marked P1 to P3)
 
