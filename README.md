@@ -4,7 +4,7 @@ A Streamlit app that maps OpenStreetMap (OSM) data for Berlin. It is built for o
 looking for a location for a new burger shop**. The app shows where many people live but few burger places
 compete, by district and by postal code, and has an LLM chatbot that answers questions about the current view.
 
-**Live app:** <[Streamlit Cloud link](https://berlinbot.streamlit.app/)>
+**Live app:** [berlinbot.streamlit.app](https://berlinbot.streamlit.app/)
 
 ## Features
 - **Burger places**: OSM objects tagged `cuisine=burger`, combined from fast food and restaurants (452 places)
@@ -23,7 +23,38 @@ pip install -r requirements.txt
 streamlit run main.py
 ```
 The OSM data is already in `datasets/` (downloaded 2026-11-25). To download it again: `python download_osm.py`.
-For free chatbot, download ollama
+For a free local chatbot, install [Ollama](https://ollama.com) and choose the "Custom" provider.
+
+## Run the tests
+```bash
+pip install pytest
+pytest
+```
+Run it in the project root. `pytest.ini` tells pytest where the tests are and lets them import `osm_berlin`.
+
+## Folder structure
+The app still runs from `main.py` and `core/`. Next to it, `osm_berlin/` holds the new structure:
+one package per **bounded context** from our Event Storming, each with a `domain/` layer for pure
+business logic (no Streamlit, no download, no file access). We move code there step by step, test first.
+
+```
+BerlinBot/
+├── main.py                  # Streamlit app (entry point)
+├── config.py, download_osm.py
+├── core/                    # existing app code, stays for now
+├── osm_berlin/              # new: one package per bounded context
+│   ├── data_acquisition/domain/
+│   ├── geo_analysis/domain/
+│   │   └── filters.py       # filter_category, category_options (moved from core/methods.py)
+│   ├── visualization/domain/
+│   └── chat_assistant/domain/
+├── tests/                   # mirrors osm_berlin/
+│   └── geo_analysis/domain/test_filters.py
+├── docs/                    # Event Storming, context map, glossary, UML diagrams, priorities
+├── datasets/
+├── pytest.ini
+└── requirements.txt
+```
 
 ## Files
 | File | Content |
@@ -33,6 +64,9 @@ For free chatbot, download ollama
 | `download_osm.py` | One-off OSM download via OSMnx (Overpass), one CSV per source |
 | `core/methods.py` | Loading, spatial join, indicators, data quality, map, Streamlit app |
 | `core/chat.py` | Chat assistant (context of the current view, LLM call) |
+| `osm_berlin/geo_analysis/domain/filters.py` | Filtering places by category (pure functions) |
+| `tests/` | Automatic tests (pytest) |
+| `docs/` | Results of Exercise 2: Event Storming, context map, glossary, diagrams, priorities |
 | `datasets/` | PLZ and district polygons, residents per PLZ, OSM CSV files |
 
 ## Data

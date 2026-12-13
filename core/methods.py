@@ -13,6 +13,7 @@ from streamlit_folium                import st_folium
 import core.HelperTools              as ht
 import core.chat                     as chat
 from config                          import pdict as CFG      # only for CRS and thresholds
+from osm_berlin.geo_analysis.domain.filters import filter_category, category_options   # moved (Exercise 2)
 
 
 # =============================================================================
@@ -141,42 +142,7 @@ def assign_area(gdf_points, gdf_areas, key):
     return joined
 
 
-def _split_values(series):
-    """'italian;pizza' -> ['italian', 'pizza'] (empty list if missing)"""
-    return series.fillna("").astype(str).str.split(";").apply(lambda v: [x.strip() for x in v if x.strip()])
-
-
-def category_options(gdf, col, n=10):
-    """Return the n most frequent values of a multi-valued attribute."""
-
-    if col not in gdf.columns:
-        return []
-
-    values = _split_values(gdf[col]).explode()
-
-    return (
-        values.dropna()
-        .value_counts()
-        .head(n)
-        .index
-        .tolist()
-    )
-
-
-def filter_category(gdf, col, category):
-    """Filter objects by the selected category."""
-
-    if category == "All":
-        return gdf
-
-    if col not in gdf.columns:
-        return gdf.iloc[0:0].copy()
-
-    mask = _split_values(gdf[col]).apply(
-        lambda values: category in values
-    )
-
-    return gdf[mask].copy()
+# filter_category and category_options moved to osm_berlin/geo_analysis/domain/filters.py (imported at the top)
 
 
 # =============================================================================
